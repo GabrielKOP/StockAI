@@ -1,0 +1,21 @@
+# Arquivos do Trabalho (Relatório, Roteiro e PDF)
+Relatorio_Tecnico.md
+Roteiro_Apresentacao.md
+Trabalho_Final_Intelige770ncia_Artificial.pdf
+
+# Ambientes Virtuais
+venv/
+env/
+.env
+
+# Arquivos de Cache e Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Modelos treinados e Dados brutos (gerados via script)
+*.pkl
+dataset_vendas.csv
+
+# Outros
+.DS_Store

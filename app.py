@@ -1,0 +1,236 @@
+import streamlit as st
+import pandas as pd
+import joblib
+import datetime
+import os
+import requests
+import holidays
+import plotly.express as px
+
+# --- CONFIGURAÇÕES DA PÁGINA ---
+st.set_page_config(page_title="Previsão de Demanda V2", page_icon="📈", layout="wide")
+
+st.markdown("""
+    <style>
+    .metric-card { background-color: #f8f9fa; color: #1e1e1e; padding: 20px; border-radius: 8px; border-left: 5px solid #3498db; margin-bottom: 10px; }
+    .alert-card { background-color: #fff3cd; color: #856404; padding: 20px; border-radius: 8px; border-left: 5px solid #ffc107; margin-bottom: 10px; }
+    .metric-card h4, .metric-card h2, .metric-card p { color: #1e1e1e; }
+    .alert-card h4, .alert-card h2, .alert-card p { color: #856404; }
+    </style>
+""", unsafe_allow_html=True)
+
+st.title("📈 Sistema de Previsão de Demanda de Produtos")
+st.markdown("Gestão automatizada de estoque baseada em IA, Clima e Calendário.")
+
+# --- CARREGAMENTO DE MODELOS ---
+MODEL_PATH = 'demand_model.pkl'
+
+@st.cache_resource
+def load_models():
+    if os.path.exists(MODEL_PATH):
+        return joblib.load(MODEL_PATH)
+    return None
+
+models = load_models()
+if not models:
+    st.error("⚠️ Modelos não encontrados! Execute o script 'model_pipeline.py' primeiro.")
+    st.stop()
+
+# --- FUNÇÕES DE API ---
+@st.cache_data(ttl=3600)
+def get_weather_forecast(start_date, end_date, lat=-2.4431, lon=-54.7083):
+    try:
+        url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=precipitation_sum,cloudcover_mean&start_date={start_date}&end_date={end_date}&timezone=America%2FSao_Paulo"
+        resp = requests.get(url)
+        resp.raise_for_status()
+        data = resp.json()
+        
+        weather_map = {}
+        if 'daily' in data:
+            for i, d in enumerate(data['daily']['time']):
+                precip = data['daily']['precipitation_sum'][i]
+                clouds = data['daily']['cloudcover_mean'][i]
+                if precip > 5.0:
+                    clima = "Chuvoso"
+                elif clouds > 50.0:
+                    clima = "Nublado"
+                else:
+                    clima = "Ensolarado"
+                weather_map[d] = clima
+        return weather_map
+    except Exception as e:
+        return {}
+
+# --- MODAIS (DIALOGS) ---
+@st.dialog("🌧️ Impactos do Clima no Estoque")
+def modal_clima(dias_chuva, dias_sol):
+    st.write(f"A previsão indica **{dias_chuva} dias de chuva** e **{dias_sol} dias de sol** neste período.")
+    st.subheader("Como isso afeta os produtos?")
+    st.write("- **Cerveja 600ml:** A demanda cai drasticamente em dias chuvosos (aprox. -50%) e sobe em dias ensolarados (+40%).")
+    st.write("- **Prato Feito:** Sofre pouca variação com o clima, pois depende mais do fluxo de trabalhadores almoçando.")
+    st.write("- **Refrigerante 2L:** Fica relativamente estável, mas tem leve aumento no calor.")
+    st.info("💡 **Recomendação:** Em períodos com muita chuva, evite comprar excesso de bebidas geladas e invista em delivery ou pratos quentes. Se houver muito sol, reforce os freezers com antecedência!")
+
+@st.dialog("📅 Impactos de Feriados no Estoque")
+def modal_feriado(tem_feriado):
+    if tem_feriado:
+        st.write("Um ou mais feriados foram detectados no período selecionado!")
+        st.subheader("Mudança de Comportamento do Consumidor:")
+        st.write("- **Prato Feito:** Queda brusca (aprox. -60%), pois as empresas estão fechadas e os trabalhadores não almoçam na região.")
+        st.write("- **Refrigerante 2L e Fritas:** Aumento significativo, pois o perfil dos clientes muda de 'trabalhadores' para 'famílias e grupos de amigos'.")
+        st.write("- **Cerveja 600ml:** Forte alta (aprox. +50%) pelo caráter comemorativo e de lazer.")
+        st.info("💡 **Recomendação:** Suspenda as compras para o menu executivo (Prato Feito) e prepare promoções de combos (Fritas + Refri) para famílias.")
+    else:
+        st.write("Nenhum feriado nacional detectado neste período.")
+        st.write("As vendas seguirão o ritmo normal da rotina da semana.")
+
+@st.dialog("📊 Análise Detalhada do Produto")
+def modal_produto(produto, df_preds):
+    st.subheader(f"Produto: {produto}")
+    
+    # Justificativas lógicas da IA para o produto
+    justificativas = {
+        "Cerveja 600ml": "A IA prevê saltos de venda aos finais de semana, dias ensolarados e dias de pagamento (5º dia útil/dia 20).",
+        "Refrigerante 2L": "A IA associa este produto a famílias, prevendo altas aos domingos e feriados.",
+        "Porcao Fritas": "Produto que geralmente acompanha a Cerveja, mas com variações mais suaves. A IA acompanha a tendência de happy hours e finais de semana.",
+        "Prato Feito": "Produto voltado para dias úteis (Seg-Sex). A IA prevê forte queda aos fins de semana e feriados."
+    }
+    
+    st.write(f"**Lógica Preditiva:** {justificativas.get(produto, '')}")
+    
+    # Gráfico individual
+    fig = px.line(df_preds, x='Data', y=produto, markers=True, title=f"Previsão de Vendas - {produto}", template="plotly_white")
+    fig.update_layout(yaxis_title=f"Vendas Previstas de {produto} (unidades)", xaxis_title="Data")
+    st.plotly_chart(fig, use_container_width=True)
+    
+    # Tabela de dados brutos para o produto
+    st.write("**Dados Diários:**")
+    df_show = df_preds[['Data', 'Dia_da_Semana_Nome', 'Clima', 'Feriado', produto]].copy()
+    df_show = df_show.rename(columns={produto: f'Vendas Previstas de {produto} (unidades)'})
+    st.dataframe(df_show, hide_index=True)
+
+
+# --- INTERFACE DE ENTRADA ---
+st.sidebar.header("🗓️ Período de Análise")
+start_date = st.sidebar.date_input("Data Inicial", datetime.date.today())
+end_date = st.sidebar.date_input("Data Final", datetime.date.today() + datetime.timedelta(days=7))
+
+if end_date < start_date:
+    st.sidebar.error("Erro: Data Final menor que Data Inicial.")
+    st.stop()
+
+delta_days = (end_date - start_date).days
+if delta_days > 30:
+    st.sidebar.error("Erro: Por favor, selecione um intervalo máximo de 30 dias.")
+    st.stop()
+
+# --- PROCESSAMENTO AUTOMATIZADO ---
+with st.spinner('Consultando APIs e gerando previsões...'):
+    br_holidays = holidays.BR()
+    weather_dict = get_weather_forecast(start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d'))
+    
+    dates = [start_date + datetime.timedelta(days=i) for i in range(delta_days + 1)]
+    predictions = []
+    
+    dias_semana_nomes = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+    
+    for d in dates:
+        date_str = d.strftime('%Y-%m-%d')
+        dw = d.weekday()
+        dm = d.day
+        
+        clima = weather_dict.get(date_str, "Ensolarado")
+        is_holiday = 1 if d in br_holidays else 0
+        is_payday = 1 if dm in [5, 6, 20, 21] else 0
+        
+        input_df = pd.DataFrame({
+            'Dia_da_Semana': [dw], 'Dia_do_Mes': [dm], 
+            'Clima': [clima], 'Dia_de_Pagamento': [is_payday], 'Feriado': [is_holiday]
+        })
+        
+        pred_day = {
+            'Data': d, 
+            'Dia_da_Semana_Nome': dias_semana_nomes[dw],
+            'Clima': clima, 
+            'Feriado': "Sim" if is_holiday else "Não"
+        }
+        for prod_name, model in models.items():
+            friendly_name = prod_name.replace('Vendas_', '').replace('_', ' ')
+            pred_day[friendly_name] = int(model.predict(input_df)[0])
+            
+        predictions.append(pred_day)
+
+    df_preds = pd.DataFrame(predictions)
+
+# --- DESTAQUES E ALERTAS ---
+st.header("💡 Destaques da Semana")
+col1, col2, col3 = st.columns(3)
+
+produtos = [c for c in df_preds.columns if c not in ['Data', 'Dia_da_Semana_Nome', 'Clima', 'Feriado']]
+totais = df_preds[produtos].sum().sort_values(ascending=False)
+produto_top = totais.index[0]
+total_top = totais.iloc[0]
+
+with col1:
+    st.markdown(f"""
+    <div class="metric-card">
+        <h4>🔥 Campeão de Vendas</h4>
+        <h2>{produto_top}</h2>
+        <p>Previsão: {total_top} unidades.</p>
+    </div>
+    """, unsafe_allow_html=True)
+    # Justificativa automática baseada no campeão
+    justif = "Impulsionado pela rotina da semana" if produto_top == "Prato Feito" else "Impulsionado pelo fim de semana ou calor"
+    st.caption(f"*Motivo:* {justif}.")
+
+with col2:
+    dias_chuva = len(df_preds[df_preds['Clima'] == 'Chuvoso'])
+    dias_sol = len(df_preds[df_preds['Clima'] == 'Ensolarado'])
+    st.markdown(f"""
+    <div class="metric-card">
+        <h4>🌧️ Previsão do Tempo</h4>
+        <h2>{dias_chuva} dias chuvosos</h2>
+        <p>Restante do período: {delta_days + 1 - dias_chuva} dias sem chuva.</p>
+    </div>
+    """, unsafe_allow_html=True)
+    if st.button("Ver impactos do clima", key="btn_clima", use_container_width=True):
+        modal_clima(dias_chuva, dias_sol)
+
+with col3:
+    tem_feriado = (df_preds['Feriado'] == 'Sim').any()
+    st.markdown(f"""
+    <div class="alert-card">
+        <h4>📅 Calendário</h4>
+        <h2>{'Feriado Detectado!' if tem_feriado else 'Sem feriados'}</h2>
+        <p>Base de dados nacional de datas festivas.</p>
+    </div>
+    """, unsafe_allow_html=True)
+    if st.button("Ver impactos do calendário", key="btn_feriado", use_container_width=True):
+        modal_feriado(tem_feriado)
+
+st.markdown("---")
+
+# --- LISTAGEM DE PRODUTOS INDIVIDUAIS ---
+st.header("🛒 Previsão Resumida por Produto")
+st.write("Selecione um produto abaixo para visualizar os detalhes, motivos das variações e gráficos completos.")
+
+cols_produtos = st.columns(len(produtos))
+
+for idx, produto in enumerate(produtos):
+    with cols_produtos[idx]:
+        total_prod = totais[produto]
+        media_diaria = int(total_prod / (delta_days + 1))
+        
+        st.markdown(f"""
+        <div style="background-color: white; padding: 15px; border-radius: 8px; border: 1px solid #ddd; display: flex; flex-direction: column; align-items: center; justify-content: center; margin-bottom: 10px;">
+            <h4 style="color: #333; margin-bottom: 5px; text-align: center;">{produto}</h4>
+            <h2 style="color: #27ae60; margin: 0; text-align: center;">{total_prod}</h2>
+            <p style="color: #777; font-size: 0.9em; margin-top: 5px; text-align: center;">Vendas previstas no período<br>(Média: {media_diaria} unidades/dia)</p>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        if st.button(f"Abrir Detalhes", key=f"btn_prod_{idx}", use_container_width=True):
+            modal_produto(produto, df_preds)
+
+st.markdown("---")
+st.caption("Esta aplicação coleta o clima em tempo real via Open-Meteo e feriados do Brasil para gerar previsões assertivas com IAs especializadas (Random Forest Regressor).")
