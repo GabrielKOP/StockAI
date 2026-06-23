@@ -40,7 +40,7 @@ if not models:
 @st.cache_data(ttl=3600)
 def get_weather_forecast(start_date, end_date, lat=-2.4431, lon=-54.7083):
     try:
-        url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=precipitation_sum,cloudcover_mean&start_date={start_date}&end_date={end_date}&timezone=America%2FSao_Paulo"
+        url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=precipitation_sum,weather_code&start_date={start_date}&end_date={end_date}&timezone=America%2FSao_Paulo"
         resp = requests.get(url)
         resp.raise_for_status()
         data = resp.json()
@@ -49,10 +49,15 @@ def get_weather_forecast(start_date, end_date, lat=-2.4431, lon=-54.7083):
         if 'daily' in data:
             for i, d in enumerate(data['daily']['time']):
                 precip = data['daily']['precipitation_sum'][i]
-                clouds = data['daily']['cloudcover_mean'][i]
-                if precip > 5.0:
+                wcode = data['daily']['weather_code'][i]
+                
+                # Considera Chuvoso se:
+                # - Código >= 61 (Chuva, pancadas, tempestade)
+                # - Código >= 51 (Garoa) MAS com volume considerável (>= 1.0mm)
+                # - Ou precipitação >= 2.0mm
+                if wcode >= 61 or (wcode >= 51 and precip >= 1.0) or precip >= 2.0:
                     clima = "Chuvoso"
-                elif clouds > 50.0:
+                elif wcode in [2, 3, 45, 48] or (wcode >= 51 and precip < 1.0):
                     clima = "Nublado"
                 else:
                     clima = "Ensolarado"
@@ -60,6 +65,23 @@ def get_weather_forecast(start_date, end_date, lat=-2.4431, lon=-54.7083):
         return weather_map
     except Exception as e:
         return {}
+
+@st.cache_data(ttl=86400)
+def search_locations(query):
+    if not query:
+        return []
+    try:
+        url = "https://geocoding-api.open-meteo.com/v1/search"
+        # A API Open-Meteo funciona melhor apenas com o nome da cidade, sem estados ou siglas
+        clean_query = query.split(',')[0].split('-')[0].strip()
+        params = {'name': clean_query, 'count': 5, 'language': 'pt', 'format': 'json'}
+        resp = requests.get(url, params=params)
+        data = resp.json()
+        if 'results' in data:
+            return data['results']
+        return []
+    except Exception:
+        return []
 
 # --- MODAIS (DIALOGS) ---
 @st.dialog("🌧️ Impactos do Clima no Estoque")
@@ -112,8 +134,16 @@ def modal_produto(produto, df_preds):
 
 # --- INTERFACE DE ENTRADA ---
 st.sidebar.header("🗓️ Período de Análise")
-start_date = st.sidebar.date_input("Data Inicial", datetime.date.today())
-end_date = st.sidebar.date_input("Data Final", datetime.date.today() + datetime.timedelta(days=7))
+date_range = st.sidebar.date_input(
+    "Período (Data Inicial e Final)", 
+    (datetime.date.today(), datetime.date.today() + datetime.timedelta(days=7))
+)
+
+if len(date_range) != 2:
+    st.sidebar.warning("Por favor, selecione a data inicial e a data final.")
+    st.stop()
+
+start_date, end_date = date_range
 
 if end_date < start_date:
     st.sidebar.error("Erro: Data Final menor que Data Inicial.")
@@ -124,10 +154,38 @@ if delta_days > 30:
     st.sidebar.error("Erro: Por favor, selecione um intervalo máximo de 30 dias.")
     st.stop()
 
+st.sidebar.header("📍 Localidade (Clima)")
+city_query = st.sidebar.text_input("Buscar Cidade ou Local", "Santarém")
+
+# Autofill/Seleção de localidade
+locations = search_locations(city_query)
+
+if locations:
+    options = {}
+    for loc in locations:
+        parts = [loc.get('name')]
+        if loc.get('admin1'): parts.append(loc.get('admin1'))
+        if loc.get('country'): parts.append(loc.get('country'))
+        display_name = ", ".join([p for p in parts if p])
+        
+        if display_name in options:
+            display_name += f" (Lat: {loc.get('latitude')})"
+            
+        options[display_name] = (float(loc.get('latitude')), float(loc.get('longitude')))
+
+    selected_name = st.sidebar.selectbox("Selecione o local exato:", list(options.keys()))
+    lat, lon = options[selected_name]
+else:
+    if city_query:
+        st.sidebar.warning("Nenhum local encontrado. Usando padrão.")
+    lat, lon = -2.4431, -54.7083
+
+st.sidebar.map(pd.DataFrame({'lat': [lat], 'lon': [lon]}), zoom=10, use_container_width=True)
+
 # --- PROCESSAMENTO AUTOMATIZADO ---
 with st.spinner('Consultando APIs e gerando previsões...'):
     br_holidays = holidays.BR()
-    weather_dict = get_weather_forecast(start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d'))
+    weather_dict = get_weather_forecast(start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d'), lat=lat, lon=lon)
     
     dates = [start_date + datetime.timedelta(days=i) for i in range(delta_days + 1)]
     predictions = []
