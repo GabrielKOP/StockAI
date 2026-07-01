@@ -3,13 +3,13 @@
 Trabalho Final da disciplina de Inteligência Artificial da **Universidade Federal do Oeste do Pará (UFOPA)**.
 
 ## Equipe
-- [Seu Nome]
-- [Nome da Dupla]
+- Gabriel Pavan
+- Raylane Ramos
 
 ---
 
 ## Descrição do Projeto
-Nesta Versão 2.0, o sistema foi inteiramente reestruturado. Ele prevê a demanda de **produtos específicos** (Cerveja, Fritas, Prato Feito, Refrigerante) integrando IAs independentes (Random Forest Regressor) com chamadas automáticas à APIs de clima em tempo real (**Open-Meteo**) e calendários oficiais de feriados nacionais (**holidays**). A interface conta com um dashboard interativo focado na elaboração da *Lista Semanal de Reposição de Estoque*.
+O sistema prevê a demanda de **produtos específicos** (Cerveja, Fritas, Prato Feito, Refrigerante) integrando IAs independentes (Random Forest Regressor) com chamadas automáticas à APIs de clima em tempo real (**Open-Meteo**) e calendários oficiais de feriados nacionais (**holidays**). A interface conta com um dashboard interativo focado na elaboração da *Lista Semanal de Reposição de Estoque*.
 
 ## Como Executar
 
