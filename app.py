@@ -83,6 +83,21 @@ def search_locations(query):
     except Exception:
         return []
 
+def is_data_comemorativa(d):
+    # Dia dos Namorados: 12/06
+    if d.month == 6 and d.day == 12: return 1
+    # Dia da Mulher: 08/03
+    if d.month == 3 and d.day == 8: return 1
+    # Dia do Cliente: 15/09
+    if d.month == 9 and d.day == 15: return 1
+    # Dia das Mães: 2º Domingo de Maio (dias 8 a 14)
+    if d.month == 5 and d.weekday() == 6 and 8 <= d.day <= 14: return 1
+    # Dia dos Pais: 2º Domingo de Agosto (dias 8 a 14)
+    if d.month == 8 and d.weekday() == 6 and 8 <= d.day <= 14: return 1
+    # Black Friday: Última sexta de Novembro (dias 24 a 30)
+    if d.month == 11 and d.weekday() == 4 and 24 <= d.day <= 30: return 1
+    return 0
+
 # --- MODAIS (DIALOGS) ---
 @st.dialog("🌧️ Impactos do Clima no Estoque")
 def modal_clima(dias_chuva, dias_sol):
@@ -93,18 +108,22 @@ def modal_clima(dias_chuva, dias_sol):
     st.write("- **Refrigerante 2L:** Fica relativamente estável, mas tem leve aumento no calor.")
     st.info("💡 **Recomendação:** Em períodos com muita chuva, evite comprar excesso de bebidas geladas e invista em delivery ou pratos quentes. Se houver muito sol, reforce os freezers com antecedência!")
 
-@st.dialog("📅 Impactos de Feriados no Estoque")
-def modal_feriado(tem_feriado):
-    if tem_feriado:
-        st.write("Um ou mais feriados foram detectados no período selecionado!")
-        st.subheader("Mudança de Comportamento do Consumidor:")
-        st.write("- **Prato Feito:** Queda brusca (aprox. -60%), pois as empresas estão fechadas e os trabalhadores não almoçam na região.")
-        st.write("- **Refrigerante 2L e Fritas:** Aumento significativo, pois o perfil dos clientes muda de 'trabalhadores' para 'famílias e grupos de amigos'.")
-        st.write("- **Cerveja 600ml:** Forte alta (aprox. +50%) pelo caráter comemorativo e de lazer.")
-        st.info("💡 **Recomendação:** Suspenda as compras para o menu executivo (Prato Feito) e prepare promoções de combos (Fritas + Refri) para famílias.")
-    else:
-        st.write("Nenhum feriado nacional detectado neste período.")
+@st.dialog("📅 Impactos do Calendário no Estoque")
+def modal_calendario(tem_feriado, tem_comemorativa):
+    if not (tem_feriado or tem_comemorativa):
+        st.write("Nenhum evento especial detectado neste período.")
         st.write("As vendas seguirão o ritmo normal da rotina da semana.")
+        return
+
+    st.write("A IA detectou os seguintes eventos automáticos neste período:")
+    if tem_feriado:
+        st.subheader("🎉 Feriados Nacionais")
+        st.write("- **Prato Feito:** Queda brusca, empresas fechadas na região.")
+        st.write("- **Refrigerante e Cerveja:** Aumento pelo caráter de lazer.")
+    if tem_comemorativa:
+        st.subheader("💝 Data Comemorativa (ex: Dia das Mães, Namorados)")
+        st.write("- **Prato Feito:** Forte alta. Muitas famílias e casais saem para almoçar ou jantar.")
+        st.write("- **Refrigerante 2L:** Acompanha o crescimento das refeições em grupo.")
 
 @st.dialog("📊 Análise Detalhada do Produto")
 def modal_produto(produto, df_preds):
@@ -200,17 +219,20 @@ with st.spinner('Consultando APIs e gerando previsões...'):
         clima = weather_dict.get(date_str, "Ensolarado")
         is_holiday = 1 if d in br_holidays else 0
         is_payday = 1 if dm in [5, 6, 20, 21] else 0
+        data_comemorativa = is_data_comemorativa(d)
         
         input_df = pd.DataFrame({
             'Dia_da_Semana': [dw], 'Dia_do_Mes': [dm], 
-            'Clima': [clima], 'Dia_de_Pagamento': [is_payday], 'Feriado': [is_holiday]
+            'Clima': [clima], 'Dia_de_Pagamento': [is_payday], 'Feriado': [is_holiday],
+            'Data_Comemorativa': [data_comemorativa]
         })
         
         pred_day = {
             'Data': d, 
             'Dia_da_Semana_Nome': dias_semana_nomes[dw],
             'Clima': clima, 
-            'Feriado': "Sim" if is_holiday else "Não"
+            'Feriado': "Sim" if is_holiday else "Não",
+            'Data_Comemorativa': "Sim" if data_comemorativa else "Não"
         }
         for prod_name, model in models.items():
             friendly_name = prod_name.replace('Vendas_', '').replace('_', ' ')
@@ -224,7 +246,7 @@ with st.spinner('Consultando APIs e gerando previsões...'):
 st.header("💡 Destaques da Semana")
 col1, col2, col3 = st.columns(3)
 
-produtos = [c for c in df_preds.columns if c not in ['Data', 'Dia_da_Semana_Nome', 'Clima', 'Feriado']]
+produtos = [c for c in df_preds.columns if c not in ['Data', 'Dia_da_Semana_Nome', 'Clima', 'Feriado', 'Data_Comemorativa']]
 totais = df_preds[produtos].sum().sort_values(ascending=False)
 produto_top = totais.index[0]
 total_top = totais.iloc[0]
@@ -256,15 +278,23 @@ with col2:
 
 with col3:
     tem_feriado = (df_preds['Feriado'] == 'Sim').any()
+    tem_comemorativa = (df_preds['Data_Comemorativa'] == 'Sim').any()
+    
+    eventos = []
+    if tem_feriado: eventos.append("Feriado")
+    if tem_comemorativa: eventos.append("Data Especial")
+    
+    titulo_evento = " + ".join(eventos) if eventos else "Rotina Normal"
+    
     st.markdown(f"""
     <div class="alert-card">
         <h4>📅 Calendário</h4>
-        <h2>{'Feriado Detectado!' if tem_feriado else 'Sem feriados'}</h2>
-        <p>Base de dados nacional de datas festivas.</p>
+        <h2>{titulo_evento}</h2>
+        <p>A IA analisa o contexto de todos os dias.</p>
     </div>
     """, unsafe_allow_html=True)
     if st.button("Ver impactos do calendário", key="btn_feriado", use_container_width=True):
-        modal_feriado(tem_feriado)
+        modal_calendario(tem_feriado, tem_comemorativa)
 
 st.markdown("---")
 

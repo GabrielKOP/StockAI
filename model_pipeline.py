@@ -21,7 +21,7 @@ def train_and_evaluate_model(data_path='dataset_vendas.csv', model_path='demand_
     df = pd.read_csv(data_path)
     
     # Features (X)
-    X = df[['Dia_da_Semana', 'Dia_do_Mes', 'Clima', 'Dia_de_Pagamento', 'Feriado']]
+    X = df[['Dia_da_Semana', 'Dia_do_Mes', 'Clima', 'Dia_de_Pagamento', 'Feriado', 'Data_Comemorativa']]
     
     # Targets (Y) - Múltiplos produtos
     targets = [
